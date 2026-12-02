@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>✦ Мои задачи</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="app">
+    <header class="header">
+      <h1>✦ Мои задачи</h1>
+      <p class="subtitle">Планируй. Делай. Отдыхай.</p>
+    </header>
+
+    <form class="add-form" id="task-form">
+      <div class="form-row">
+        <input type="text" id="task-input" placeholder="Что нужно сделать?" required maxlength="200" autocomplete="off">
+        <input type="datetime-local" id="task-deadline" title="Дедлайн (необязательно)">
+      </div>
+      <button type="submit" class="btn-add"><span class="btn-icon">+</span> Добавить задачу</button>
+    </form>
+
+    <div class="toolbar">
+      <div class="toolbar-row">
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input type="text" id="search" placeholder="Поиск задач..." autocomplete="off">
+          <button type="button" id="search-clear" class="search-clear" aria-label="Очистить поиск" hidden>✕</button>
+        </div>
+        <select id="sort" class="sort-select" aria-label="Сортировка">
+          <option value="manual">Мой порядок</option>
+          <option value="deadline">По дедлайну</option>
+          <option value="newest">Сначала новые</option>
+          <option value="alpha">По алфавиту</option>
+        </select>
+      </div>
+
+      <div class="filters" aria-label="Фильтры">
+        <button type="button" data-filter="all" class="active">Все <span class="badge" id="count-all">0</span></button>
+        <button type="button" data-filter="active">Активные <span class="badge" id="count-active">0</span></button>
+        <button type="button" data-filter="overdue">Просроченные <span class="badge" id="count-overdue">0</span></button>
+        <button type="button" data-filter="done">Выполненные <span class="badge" id="count-done">0</span></button>
+      </div>
+
+      <p class="drag-hint" id="drag-hint" hidden>↕ Перетаскивание доступно в режиме «Мой порядок»</p>
+    </div>
+
+    <ul id="task-list" class="task-list"></ul>
+
+    <div class="empty-state" id="empty-state" hidden>
+      <div class="empty-icon" id="empty-icon">✦</div>
+      <p id="empty-text"></p>
+    </div>
+
+    <footer class="footer">
+      <div class="progress"><div class="progress-fill" id="progress-fill"></div></div>
+      <div class="footer-row">
+        <p class="counter" id="counter" aria-live="polite"></p>
+        <button type="button" class="btn-clear" id="clear-done" hidden>Очистить выполненные</button>
+      </div>
+    </footer>
+  </main>
+
+  <div class="scrim" id="scrim"></div>
+  <aside class="drawer" id="drawer" aria-hidden="true" aria-label="Детали задачи">
+    <div class="drawer-head">
+      <h2>Детали задачи</h2>
+      <button type="button" class="icon-btn" id="drawer-close" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="drawer-body">
+      <label class="field">
+        <span class="field-label">Название</span>
+        <input type="text" id="drawer-text" maxlength="200">
+      </label>
+      <label class="field">
+        <span class="field-label">Дедлайн</span>
+        <input type="datetime-local" id="drawer-deadline">
+      </label>
+      <label class="done-toggle">
+        <input type="checkbox" id="drawer-done">
+        <span>Выполнено</span>
+      </label>
+      <p class="drawer-meta" id="drawer-meta"></p>
+    </div>
+    <div class="drawer-actions">
+      <button type="button" class="btn-add" id="drawer-save">Сохранить</button>
+      <button type="button" class="btn-danger" id="drawer-delete">Удалить</button>
+    </div>
+  </aside>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span id="toast-msg"></span>
+    <button type="button" id="toast-undo" class="toast-undo">Отменить</button>
+    <button type="button" id="toast-close" class="toast-close" aria-label="Закрыть">✕</button>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
