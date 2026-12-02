@@ -6,29 +6,36 @@ document.addEventListener('DOMContentLoaded', () => {
   const toLocalInputValue = (d) =>
     `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   let lastId = 0;
   const uid = () => { const t = Date.now(); lastId = t > lastId ? t : lastId + 1; return lastId; };
 
   const STORAGE_KEY = 'tasks';
   const PREFS_KEY = 'todo_prefs';
+  const THEME_KEY = 'todo_theme';
   const FILTERS = ['all', 'active', 'overdue', 'done'];
   const SORTS = ['manual', 'deadline', 'newest', 'alpha'];
+  const THEMES = ['system', 'light', 'dark'];
+  const THEME_LABELS = { system: 'системная', light: 'светлая', dark: 'тёмная' };
 
   // ---------- DOM ----------
+  const appEl = $('app');
   const form = $('task-form'), input = $('task-input'), deadlineInput = $('task-deadline');
   const deadlineToggle = $('deadline-toggle'), deadlineLabel = $('deadline-label');
   const deadlinePanel = $('deadline-panel'), deadlineClear = $('deadline-clear');
-  const list = $('task-list'), counter = $('counter'), progressFill = $('progress-fill');
+  const list = $('task-list'), counter = $('counter'), progressFill = $('progress-fill'), progressBar = $('progress-bar');
   const searchInput = $('search'), searchClear = $('search-clear'), sortSelect = $('sort');
   const filterButtons = Array.from(document.querySelectorAll('.filters button'));
   const dragHint = $('drag-hint');
-  const emptyState = $('empty-state'), emptyIcon = $('empty-icon'), emptyText = $('empty-text');
+  const emptyState = $('empty-state'), emptyTitle = $('empty-title'), emptyText = $('empty-text'), emptyAction = $('empty-action');
   const clearDoneBtn = $('clear-done');
   const drawer = $('drawer'), scrim = $('scrim');
   const drawerText = $('drawer-text'), drawerDeadline = $('drawer-deadline');
   const drawerDone = $('drawer-done'), drawerMeta = $('drawer-meta');
+  const moveUpBtn = $('move-up'), moveDownBtn = $('move-down'), reorderGroup = $('reorder-group');
   const toast = $('toast'), toastMsg = $('toast-msg'), toastUndo = $('toast-undo');
+  const themeToggle = $('theme-toggle'), metaTheme = $('meta-theme');
 
   // ---------- Состояние ----------
   let tasks = loadTasks();
@@ -38,6 +45,38 @@ document.addEventListener('DOMContentLoaded', () => {
   let drawerTaskId = null, lastFocus = null;
   let undoData = null, toastTimer = null;
   const rowRefs = new Map();
+
+  // ---------- Тема ----------
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+  let themeMode = loadTheme();
+
+  function loadTheme() {
+    try {
+      const t = localStorage.getItem(THEME_KEY);
+      return THEMES.includes(t) ? t : 'system';
+    } catch (e) { return 'system'; }
+  }
+
+  function applyTheme() {
+    const dark = themeMode === 'dark' || (themeMode === 'system' && systemDark.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.documentElement.dataset.themeMode = themeMode;
+    metaTheme.setAttribute('content', dark ? '#0f0f10' : '#faf9f7');
+    const next = THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length];
+    themeToggle.setAttribute('aria-label',
+      `Тема: ${THEME_LABELS[themeMode]}. Нажмите, чтобы переключить на ${THEME_LABELS[next]}`);
+    themeToggle.title = `Тема: ${THEME_LABELS[themeMode]}`;
+  }
+
+  themeToggle.addEventListener('click', () => {
+    themeMode = THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length];
+    try { localStorage.setItem(THEME_KEY, themeMode); } catch (e) {}
+    applyTheme();
+  });
+
+  systemDark.addEventListener('change', () => {
+    if (themeMode === 'system') applyTheme();
+  });
 
   // ---------- Хранилище ----------
   function loadTasks() {
@@ -115,39 +154,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function setDeadlinePanel(open) {
     deadlinePanel.hidden = !open;
-    deadlineToggle.classList.toggle('open', open);
     deadlineToggle.setAttribute('aria-expanded', String(open));
   }
 
   deadlineToggle.addEventListener('click', () => setDeadlinePanel(deadlinePanel.hidden));
   deadlineInput.addEventListener('input', updateDeadlineUI);
   deadlineInput.addEventListener('change', updateDeadlineUI);
-
-  deadlineClear.addEventListener('click', () => {
-    deadlineInput.value = '';
-    updateDeadlineUI();
-  });
+  deadlineClear.addEventListener('click', () => { deadlineInput.value = ''; updateDeadlineUI(); });
 
   document.querySelectorAll('.preset-row button').forEach(btn => {
     btn.addEventListener('click', () => {
       const now = new Date();
       let d;
       switch (btn.dataset.preset) {
-        case 'hour':
-          d = new Date(now.getTime() + 36e5);
-          break;
+        case 'hour': d = new Date(now.getTime() + 36e5); break;
         case 'evening':
           d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 18, 0);
           if (d <= now) d = new Date(d.getTime() + 864e5);
           break;
-        case 'tomorrow':
-          d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0);
-          break;
-        case 'week':
-          d = new Date(now.getTime() + 7 * 864e5);
-          break;
-        default:
-          return;
+        case 'tomorrow': d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0); break;
+        case 'week': d = new Date(now.getTime() + 7 * 864e5); break;
+        default: return;
       }
       deadlineInput.value = toLocalInputValue(d);
       updateDeadlineUI();
@@ -228,24 +255,41 @@ document.addEventListener('DOMContentLoaded', () => {
       day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
     });
     const rel = relDeadline(t);
-    return '⏰ ' + abs + (rel ? ' · ' + rel : '');
+    return abs + (rel ? ' · ' + rel : '');
   }
 
   function truncate(s, n) { return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
+  function makeIcon(pathD) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'icon');
+    svg.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', pathD);
+    svg.appendChild(p);
+    return svg;
+  }
+
   // ---------- Построение строки ----------
-  function buildRow(task) {
+  function buildRow(task, animate) {
     const li = document.createElement('li');
     li.dataset.id = task.id;
+    li.tabIndex = 0;
+    li.setAttribute('aria-label', task.text + (task.done ? ', выполнено' : '') + (isOverdue(task) ? ', просрочено' : ''));
     const overdue = isOverdue(task);
     if (task.done) li.classList.add('done');
     if (overdue) li.classList.add('overdue');
+    if (animate && !reducedMotion.matches) {
+      li.classList.add('entering');
+      li.addEventListener('animationend', () => li.classList.remove('entering'), { once: true });
+    }
 
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.className = 'done-check';
     cb.checked = task.done;
-    cb.setAttribute('aria-label', 'Отметить выполненной');
+    cb.setAttribute('aria-label', 'Выполнено: ' + task.text);
     cb.addEventListener('change', () => {
       task.done = cb.checked;
       saveTasks();
@@ -266,23 +310,32 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (task.deadline) body.appendChild(buildMeta(task));
 
+    const actions = document.createElement('div');
+    actions.className = 'row-actions';
+
     const info = document.createElement('button');
     info.type = 'button';
     info.className = 'icon-btn details-btn';
-    info.textContent = '⋯';
-    info.title = 'Детали задачи';
-    info.setAttribute('aria-label', 'Детали задачи');
+    info.setAttribute('aria-label', 'Детали задачи: ' + task.text);
+    info.appendChild(makeIcon('M5 12h.01M12 12h.01M19 12h.01'));
     info.addEventListener('click', () => openDrawer(task, info));
 
     const del = document.createElement('button');
     del.type = 'button';
-    del.className = 'delete-btn';
-    del.textContent = '✕';
-    del.title = 'Удалить';
-    del.setAttribute('aria-label', 'Удалить задачу');
+    del.className = 'icon-btn delete-btn';
+    del.setAttribute('aria-label', 'Удалить задачу: ' + task.text);
+    del.appendChild(makeIcon('M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0 1 13h8l1-13'));
     del.addEventListener('click', () => deleteTasks([task.id]));
 
-    li.append(cb, body, info, del);
+    actions.append(info, del);
+    li.append(cb, body, actions);
+
+    li.addEventListener('keydown', e => {
+      if (!e.altKey || sort !== 'manual') return;
+      if (e.key === 'ArrowUp') { e.preventDefault(); moveTask(task.id, -1); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); moveTask(task.id, 1); }
+    });
+
     rowRefs.set(task.id, { li, cb, span, body });
     return li;
   }
@@ -306,21 +359,22 @@ document.addEventListener('DOMContentLoaded', () => {
     return meta;
   }
 
-  // ---------- Точечное обновление строки (без пересоздания) ----------
+  // ---------- Точечное обновление ----------
   function patchRow(task) {
     const r = rowRefs.get(task.id);
     if (!r || r.li.classList.contains('removing')) return;
     const od = isOverdue(task);
     r.li.classList.toggle('done', task.done);
     r.li.classList.toggle('overdue', od);
+    r.li.setAttribute('aria-label', task.text + (task.done ? ', выполнено' : '') + (od ? ', просрочено' : ''));
+    r.cb.setAttribute('aria-label', 'Выполнено: ' + task.text);
     if (r.cb.checked !== task.done) r.cb.checked = task.done;
     if (r.span.textContent !== task.text) r.span.textContent = task.text;
 
     let meta = r.body.querySelector('.task-meta');
     if (task.deadline) {
       if (!meta) {
-        meta = buildMeta(task);
-        r.body.appendChild(meta);
+        r.body.appendChild(buildMeta(task));
       } else {
         const chip = meta.querySelector('.deadline-chip');
         const txt = deadlineText(task);
@@ -348,20 +402,46 @@ document.addEventListener('DOMContentLoaded', () => {
     li.style.height = li.offsetHeight + 'px';
     li.classList.add('removing');
     requestAnimationFrame(() => { li.style.height = '0px'; });
-    setTimeout(() => {
-      li.remove();
-      rowRefs.delete(id);
-    }, 280);
+    setTimeout(() => { li.remove(); rowRefs.delete(id); }, 160);
   }
 
-  // ---------- Статистика и пустые состояния ----------
-  function emptyMessage() {
-    if (searchQuery.trim()) return { icon: '🔍', text: `Ничего не найдено по запросу «${searchQuery.trim()}»` };
+  // ---------- Перемещение ----------
+  function moveTask(id, dir) {
+    const vis = getVisible();
+    const vi = vis.findIndex(t => t.id === id);
+    const target = vis[vi + dir];
+    if (vi < 0 || !target) return false;
+    const moved = vis[vi];
+    const from = tasks.findIndex(t => t.id === id);
+    const to = tasks.findIndex(t => t.id === target.id);
+    tasks.splice(from, 1);
+    tasks.splice(to, 0, moved);
+    saveTasks();
+    const r = rowRefs.get(id);
+    const tr = rowRefs.get(target.id);
+    if (r && tr) {
+      if (dir < 0) list.insertBefore(r.li, tr.li);
+      else list.insertBefore(r.li, tr.li.nextSibling);
+      r.li.focus();
+    }
+    updateReorderButtons();
+    return true;
+  }
+
+  // ---------- Статистика ----------
+  function emptyContent() {
+    if (searchQuery.trim()) {
+      return {
+        title: 'Ничего не найдено',
+        text: `По запросу «${searchQuery.trim()}» задач нет. Попробуйте другой запрос или сбросьте поиск.`,
+        action: true
+      };
+    }
     switch (filter) {
-      case 'active': return { icon: '🌿', text: 'Нет активных задач — всё выполнено или просрочено' };
-      case 'overdue': return { icon: '🎉', text: 'Просроченных задач нет. Отличный темп!' };
-      case 'done': return { icon: '✦', text: 'Пока ничего не выполнено — отметьте первую задачу' };
-      default: return { icon: '✦', text: 'Задач пока нет — добавьте первую выше' };
+      case 'active': return { title: 'Активных задач нет', text: 'Всё выполнено или ждёт дедлайна. Добавьте новую задачу выше.', action: false };
+      case 'overdue': return { title: 'Просроченных задач нет', text: 'Все дедлайны под контролем.', action: false };
+      case 'done': return { title: 'Выполненных пока нет', text: 'Отметьте задачу галочкой — она появится здесь.', action: false };
+      default: return { title: 'Задач пока нет', text: 'Добавьте первую задачу в поле выше.', action: false };
     }
   }
 
@@ -371,18 +451,20 @@ document.addEventListener('DOMContentLoaded', () => {
     $('count-active').textContent = c.active;
     $('count-overdue').textContent = c.overdue;
     $('count-done').textContent = c.done;
-    document.querySelector('[data-filter="overdue"]').classList.toggle('has-overdue', c.overdue > 0);
+    $('count-overdue').classList.toggle('has-items', c.overdue > 0);
 
     counter.textContent = c.all ? `Выполнено: ${c.done} из ${c.all}` : 'Задач пока нет';
-    progressFill.style.width = c.all ? (c.done / c.all * 100) + '%' : '0%';
+    const pct = c.all ? Math.round(c.done / c.all * 100) : 0;
+    progressFill.style.width = pct + '%';
+    progressBar.setAttribute('aria-valuenow', String(pct));
     clearDoneBtn.hidden = c.done === 0;
     searchClear.hidden = !searchQuery;
 
-    const visCount = getVisible().length;
-    if (visCount === 0) {
-      const m = emptyMessage();
-      emptyIcon.textContent = m.icon;
+    if (getVisible().length === 0) {
+      const m = emptyContent();
+      emptyTitle.textContent = m.title;
       emptyText.textContent = m.text;
+      emptyAction.hidden = !m.action;
       emptyState.hidden = false;
     } else {
       emptyState.hidden = true;
@@ -396,16 +478,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (sortable) sortable.option('disabled', dragOff || isEditing);
   }
 
-  // ---------- Полная отрисовка (только при смене вида/восстановлении) ----------
   function fullRender() {
     rowRefs.clear();
     list.innerHTML = '';
-    getVisible().forEach(task => list.appendChild(buildRow(task)));
+    getVisible().forEach(task => list.appendChild(buildRow(task, false)));
     updateStats();
     updateDragAvailability();
   }
 
-  // ---------- Сверка вида: патч на месте, если состав и порядок не менялись ----------
   function syncView() {
     const desired = getVisible();
     const alive = aliveRows();
@@ -419,7 +499,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  // ---------- Редактирование по двойному клику ----------
+  // ---------- Редактирование ----------
   function startEdit(li, task, span) {
     if (isEditing) return;
     isEditing = true;
@@ -430,6 +510,7 @@ document.addEventListener('DOMContentLoaded', () => {
     editInput.className = 'edit-input';
     editInput.maxLength = 200;
     editInput.value = task.text;
+    editInput.setAttribute('aria-label', 'Редактировать задачу');
     span.replaceWith(editInput);
     editInput.focus();
     editInput.select();
@@ -497,7 +578,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!withUndo) undoData = null;
     toast.classList.add('visible');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(hideToast, 6000);
+    if (!withUndo) toastTimer = setTimeout(hideToast, 4000);
   }
 
   function hideToast() {
@@ -507,6 +588,17 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ---------- Drawer ----------
+  function updateReorderButtons() {
+    if (drawerTaskId == null) return;
+    const manual = sort === 'manual';
+    reorderGroup.hidden = !manual;
+    if (!manual) return;
+    const vis = getVisible();
+    const vi = vis.findIndex(t => t.id === drawerTaskId);
+    moveUpBtn.disabled = vi <= 0;
+    moveDownBtn.disabled = vi < 0 || vi >= vis.length - 1;
+  }
+
   function openDrawer(task, trigger) {
     drawerTaskId = task.id;
     lastFocus = trigger || null;
@@ -516,9 +608,11 @@ document.addEventListener('DOMContentLoaded', () => {
     drawerMeta.textContent = 'Создана: ' + new Date(task.createdAt || task.id).toLocaleString('ru-RU', {
       day: '2-digit', month: 'long', hour: '2-digit', minute: '2-digit'
     });
+    updateReorderButtons();
     drawer.classList.add('open');
     scrim.classList.add('open');
     drawer.setAttribute('aria-hidden', 'false');
+    appEl.inert = true;
     drawerText.focus();
   }
 
@@ -526,14 +620,22 @@ document.addEventListener('DOMContentLoaded', () => {
     drawer.classList.remove('open');
     scrim.classList.remove('open');
     drawer.setAttribute('aria-hidden', 'true');
+    appEl.inert = false;
     drawerTaskId = null;
     if (lastFocus && lastFocus.isConnected) lastFocus.focus();
   }
 
+  moveUpBtn.addEventListener('click', () => moveTask(drawerTaskId, -1));
+  moveDownBtn.addEventListener('click', () => moveTask(drawerTaskId, 1));
+
   // ---------- Фильтры ----------
   function setFilter(value) {
     filter = value;
-    filterButtons.forEach(b => b.classList.toggle('active', b.dataset.filter === value));
+    filterButtons.forEach(b => {
+      const on = b.dataset.filter === value;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
     savePrefs();
   }
 
@@ -543,9 +645,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const text = input.value.trim();
     if (!text) return;
     const task = {
-      id: uid(),
-      text,
-      done: false,
+      id: uid(), text, done: false,
       deadline: deadlineInput.value || null,
       createdAt: Date.now()
     };
@@ -565,7 +665,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const vis = getVisible();
       const idx = vis.findIndex(t => t.id === task.id);
       const alive = aliveRows();
-      list.insertBefore(buildRow(task), alive[idx] || null);
+      list.insertBefore(buildRow(task, true), alive[idx] || null);
       updateStats();
     }
     input.focus();
@@ -576,12 +676,14 @@ document.addEventListener('DOMContentLoaded', () => {
     fullRender();
   });
 
-  searchClear.addEventListener('click', () => {
+  function resetSearch() {
     searchQuery = '';
     searchInput.value = '';
     fullRender();
     searchInput.focus();
-  });
+  }
+  searchClear.addEventListener('click', resetSearch);
+  emptyAction.addEventListener('click', resetSearch);
 
   sortSelect.addEventListener('change', () => {
     sort = sortSelect.value;
@@ -628,11 +730,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && drawerTaskId != null) closeDrawer();
+    if (e.key === 'Tab' && drawerTaskId != null) {
+      const focusables = drawer.querySelectorAll('button:not([disabled]):not([hidden]), input, [tabindex="0"]');
+      const visible = Array.from(focusables).filter(el => el.offsetParent !== null);
+      if (!visible.length) return;
+      const first = visible[0], last = visible[visible.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
   });
 
   // ---------- Drag & Drop ----------
   sortable = Sortable.create(list, {
-    animation: 150,
+    animation: reducedMotion.matches ? 0 : 150,
     draggable: 'li',
     filter: 'input, button, .edit-input',
     preventOnFilter: false,
@@ -658,7 +768,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // ---------- Живое обновление просрочки ----------
+  // ---------- Живое обновление ----------
   setInterval(() => {
     if (!isEditing && !isDragging && drawerTaskId == null) syncView();
   }, 30000);
@@ -668,8 +778,12 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // ---------- Инициализация ----------
+  $('today-line').textContent = new Date().toLocaleDateString('ru-RU', {
+    weekday: 'long', day: 'numeric', month: 'long'
+  });
   sortSelect.value = sort;
-  filterButtons.forEach(b => b.classList.toggle('active', b.dataset.filter === filter));
+  setFilter(filter);
   updateDeadlineUI();
+  applyTheme();
   fullRender();
 });
