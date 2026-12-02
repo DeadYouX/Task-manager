@@ -17,8 +17,25 @@
     <form class="add-form" id="task-form">
       <div class="form-row">
         <input type="text" id="task-input" placeholder="Что нужно сделать?" required maxlength="200" autocomplete="off">
-        <input type="datetime-local" id="task-deadline" title="Дедлайн (необязательно)">
+        <button type="button" id="deadline-toggle" class="deadline-toggle" aria-expanded="false" aria-controls="deadline-panel">
+          <span class="dt-icon">📅</span>
+          <span class="dt-label" id="deadline-label">Дедлайн</span>
+        </button>
       </div>
+
+      <div class="deadline-panel" id="deadline-panel" hidden>
+        <div class="preset-row">
+          <button type="button" data-preset="hour">+1 час</button>
+          <button type="button" data-preset="evening">Вечером 18:00</button>
+          <button type="button" data-preset="tomorrow">Завтра 09:00</button>
+          <button type="button" data-preset="week">Через неделю</button>
+        </div>
+        <div class="deadline-row">
+          <input type="datetime-local" id="task-deadline" aria-label="Дата и время дедлайна">
+          <button type="button" id="deadline-clear" class="deadline-clear" hidden>✕ Сбросить</button>
+        </div>
+      </div>
+
       <button type="submit" class="btn-add"><span class="btn-icon">+</span> Добавить задачу</button>
     </form>
 

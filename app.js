@@ -17,6 +17,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ---------- DOM ----------
   const form = $('task-form'), input = $('task-input'), deadlineInput = $('task-deadline');
+  const deadlineToggle = $('deadline-toggle'), deadlineLabel = $('deadline-label');
+  const deadlinePanel = $('deadline-panel'), deadlineClear = $('deadline-clear');
   const list = $('task-list'), counter = $('counter'), progressFill = $('progress-fill');
   const searchInput = $('search'), searchClear = $('search-clear'), sortSelect = $('sort');
   const filterButtons = Array.from(document.querySelectorAll('.filters button'));
@@ -35,6 +37,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let sortable = null, isDragging = false, isEditing = false;
   let drawerTaskId = null, lastFocus = null;
   let undoData = null, toastTimer = null;
+  const rowRefs = new Map();
 
   // ---------- Хранилище ----------
   function loadTasks() {
@@ -94,6 +97,64 @@ document.addEventListener('DOMContentLoaded', () => {
     try { localStorage.setItem(PREFS_KEY, JSON.stringify({ filter, sort })); } catch (e) {}
   }
 
+  // ---------- Дедлайн в форме ----------
+  function updateDeadlineUI() {
+    const v = deadlineInput.value;
+    if (v) {
+      deadlineLabel.textContent = new Date(v).toLocaleString('ru-RU', {
+        day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+      });
+      deadlineToggle.classList.add('has-value');
+      deadlineClear.hidden = false;
+    } else {
+      deadlineLabel.textContent = 'Дедлайн';
+      deadlineToggle.classList.remove('has-value');
+      deadlineClear.hidden = true;
+    }
+  }
+
+  function setDeadlinePanel(open) {
+    deadlinePanel.hidden = !open;
+    deadlineToggle.classList.toggle('open', open);
+    deadlineToggle.setAttribute('aria-expanded', String(open));
+  }
+
+  deadlineToggle.addEventListener('click', () => setDeadlinePanel(deadlinePanel.hidden));
+  deadlineInput.addEventListener('input', updateDeadlineUI);
+  deadlineInput.addEventListener('change', updateDeadlineUI);
+
+  deadlineClear.addEventListener('click', () => {
+    deadlineInput.value = '';
+    updateDeadlineUI();
+  });
+
+  document.querySelectorAll('.preset-row button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const now = new Date();
+      let d;
+      switch (btn.dataset.preset) {
+        case 'hour':
+          d = new Date(now.getTime() + 36e5);
+          break;
+        case 'evening':
+          d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 18, 0);
+          if (d <= now) d = new Date(d.getTime() + 864e5);
+          break;
+        case 'tomorrow':
+          d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0);
+          break;
+        case 'week':
+          d = new Date(now.getTime() + 7 * 864e5);
+          break;
+        default:
+          return;
+      }
+      deadlineInput.value = toLocalInputValue(d);
+      updateDeadlineUI();
+      setDeadlinePanel(false);
+    });
+  });
+
   // ---------- Логика статусов ----------
   function isOverdue(t) {
     return !!t.deadline && !t.done && new Date(t.deadline).getTime() < Date.now();
@@ -117,11 +178,13 @@ document.addEventListener('DOMContentLoaded', () => {
       (filter === 'done' && t.done);
   }
 
-  function getVisible() {
+  function isVisible(t) {
     const q = searchQuery.trim().toLowerCase();
-    let arr = tasks.filter(t =>
-      (!q || t.text.toLowerCase().includes(q)) && matchesFilter(t)
-    );
+    return (!q || t.text.toLowerCase().includes(q)) && matchesFilter(t);
+  }
+
+  function getVisible() {
+    let arr = tasks.filter(isVisible);
     const MAX = Number.MAX_SAFE_INTEGER;
     if (sort === 'deadline') {
       arr = [...arr].sort((a, b) =>
@@ -133,6 +196,10 @@ document.addEventListener('DOMContentLoaded', () => {
       arr = [...arr].sort((a, b) => a.text.localeCompare(b.text, 'ru'));
     }
     return arr;
+  }
+
+  function aliveRows() {
+    return Array.from(list.children).filter(li => !li.classList.contains('removing'));
   }
 
   // ---------- Форматирование ----------
@@ -156,9 +223,17 @@ document.addEventListener('DOMContentLoaded', () => {
     return 'через ' + humanize(diff);
   }
 
+  function deadlineText(t) {
+    const abs = new Date(t.deadline).toLocaleString('ru-RU', {
+      day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+    });
+    const rel = relDeadline(t);
+    return '⏰ ' + abs + (rel ? ' · ' + rel : '');
+  }
+
   function truncate(s, n) { return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
-  // ---------- Отрисовка ----------
+  // ---------- Построение строки ----------
   function buildRow(task) {
     const li = document.createElement('li');
     li.dataset.id = task.id;
@@ -174,7 +249,9 @@ document.addEventListener('DOMContentLoaded', () => {
     cb.addEventListener('change', () => {
       task.done = cb.checked;
       saveTasks();
-      render();
+      patchRow(task);
+      updateStats();
+      if (!isVisible(task)) removeRowAnimated(li);
     });
 
     const body = document.createElement('div');
@@ -187,27 +264,7 @@ document.addEventListener('DOMContentLoaded', () => {
     span.addEventListener('dblclick', () => startEdit(li, task, span));
     body.appendChild(span);
 
-    if (task.deadline) {
-      const meta = document.createElement('div');
-      meta.className = 'task-meta';
-      const chip = document.createElement('span');
-      chip.className = 'deadline-chip';
-      const abs = new Date(task.deadline).toLocaleString('ru-RU', {
-        day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
-      });
-      const rel = relDeadline(task);
-      chip.textContent = '⏰ ' + abs + (rel ? ' · ' + rel : '');
-      if (overdue) chip.classList.add('overdue');
-      else if (!task.done && new Date(task.deadline).getTime() - Date.now() < 2 * 36e5) chip.classList.add('soon');
-      meta.appendChild(chip);
-      if (overdue) {
-        const b = document.createElement('span');
-        b.className = 'overdue-badge';
-        b.textContent = 'Просрочено';
-        meta.appendChild(b);
-      }
-      body.appendChild(meta);
-    }
+    if (task.deadline) body.appendChild(buildMeta(task));
 
     const info = document.createElement('button');
     info.type = 'button';
@@ -226,9 +283,78 @@ document.addEventListener('DOMContentLoaded', () => {
     del.addEventListener('click', () => deleteTasks([task.id]));
 
     li.append(cb, body, info, del);
+    rowRefs.set(task.id, { li, cb, span, body });
     return li;
   }
 
+  function buildMeta(task) {
+    const meta = document.createElement('div');
+    meta.className = 'task-meta';
+    const chip = document.createElement('span');
+    chip.className = 'deadline-chip';
+    chip.textContent = deadlineText(task);
+    const od = isOverdue(task);
+    if (od) chip.classList.add('overdue');
+    else if (!task.done && new Date(task.deadline).getTime() - Date.now() < 2 * 36e5) chip.classList.add('soon');
+    meta.appendChild(chip);
+    if (od) {
+      const b = document.createElement('span');
+      b.className = 'overdue-badge';
+      b.textContent = 'Просрочено';
+      meta.appendChild(b);
+    }
+    return meta;
+  }
+
+  // ---------- Точечное обновление строки (без пересоздания) ----------
+  function patchRow(task) {
+    const r = rowRefs.get(task.id);
+    if (!r || r.li.classList.contains('removing')) return;
+    const od = isOverdue(task);
+    r.li.classList.toggle('done', task.done);
+    r.li.classList.toggle('overdue', od);
+    if (r.cb.checked !== task.done) r.cb.checked = task.done;
+    if (r.span.textContent !== task.text) r.span.textContent = task.text;
+
+    let meta = r.body.querySelector('.task-meta');
+    if (task.deadline) {
+      if (!meta) {
+        meta = buildMeta(task);
+        r.body.appendChild(meta);
+      } else {
+        const chip = meta.querySelector('.deadline-chip');
+        const txt = deadlineText(task);
+        if (chip.textContent !== txt) chip.textContent = txt;
+        chip.classList.toggle('overdue', od);
+        chip.classList.toggle('soon', !od && !task.done && new Date(task.deadline).getTime() - Date.now() < 2 * 36e5);
+        let badge = meta.querySelector('.overdue-badge');
+        if (od && !badge) {
+          badge = document.createElement('span');
+          badge.className = 'overdue-badge';
+          badge.textContent = 'Просрочено';
+          meta.appendChild(badge);
+        } else if (!od && badge) {
+          badge.remove();
+        }
+      }
+    } else if (meta) {
+      meta.remove();
+    }
+  }
+
+  function removeRowAnimated(li) {
+    if (li.classList.contains('removing')) return;
+    const id = li.dataset.id;
+    li.style.height = li.offsetHeight + 'px';
+    li.classList.add('removing');
+    requestAnimationFrame(() => { li.style.height = '0px'; });
+    setTimeout(() => {
+      li.remove();
+      rowRefs.delete(id);
+    }, 280);
+  }
+
+  // ---------- Статистика и пустые состояния ----------
   function emptyMessage() {
     if (searchQuery.trim()) return { icon: '🔍', text: `Ничего не найдено по запросу «${searchQuery.trim()}»` };
     switch (filter) {
@@ -239,22 +365,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  function render() {
-    const visible = getVisible();
+  function updateStats() {
     const c = getCounts();
-
-    list.innerHTML = '';
-    visible.forEach(task => list.appendChild(buildRow(task)));
-
-    if (visible.length === 0) {
-      const m = emptyMessage();
-      emptyIcon.textContent = m.icon;
-      emptyText.textContent = m.text;
-      emptyState.hidden = false;
-    } else {
-      emptyState.hidden = true;
-    }
-
     $('count-all').textContent = c.all;
     $('count-active').textContent = c.active;
     $('count-overdue').textContent = c.overdue;
@@ -264,13 +376,47 @@ document.addEventListener('DOMContentLoaded', () => {
     counter.textContent = c.all ? `Выполнено: ${c.done} из ${c.all}` : 'Задач пока нет';
     progressFill.style.width = c.all ? (c.done / c.all * 100) + '%' : '0%';
     clearDoneBtn.hidden = c.done === 0;
+    searchClear.hidden = !searchQuery;
 
+    const visCount = getVisible().length;
+    if (visCount === 0) {
+      const m = emptyMessage();
+      emptyIcon.textContent = m.icon;
+      emptyText.textContent = m.text;
+      emptyState.hidden = false;
+    } else {
+      emptyState.hidden = true;
+    }
+  }
+
+  function updateDragAvailability() {
     const dragOff = sort !== 'manual';
     dragHint.hidden = !dragOff;
     list.classList.toggle('no-drag', dragOff);
     if (sortable) sortable.option('disabled', dragOff || isEditing);
+  }
 
-    searchClear.hidden = !searchQuery;
+  // ---------- Полная отрисовка (только при смене вида/восстановлении) ----------
+  function fullRender() {
+    rowRefs.clear();
+    list.innerHTML = '';
+    getVisible().forEach(task => list.appendChild(buildRow(task)));
+    updateStats();
+    updateDragAvailability();
+  }
+
+  // ---------- Сверка вида: патч на месте, если состав и порядок не менялись ----------
+  function syncView() {
+    const desired = getVisible();
+    const alive = aliveRows();
+    const same = alive.length === desired.length &&
+      alive.every((li, i) => li.dataset.id === String(desired[i].id));
+    if (same) {
+      desired.forEach(patchRow);
+      updateStats();
+    } else {
+      fullRender();
+    }
   }
 
   // ---------- Редактирование по двойному клику ----------
@@ -297,11 +443,14 @@ document.addEventListener('DOMContentLoaded', () => {
       if (save && val && val !== task.text) {
         task.text = val;
         saveTasks();
-        render();
+        patchRow(task);
+        updateStats();
+        if (!isVisible(task)) removeRowAnimated(li);
+        else if (sort === 'alpha') fullRender();
       } else {
         editInput.replaceWith(span);
-        if (sortable) sortable.option('disabled', sort !== 'manual');
       }
+      updateDragAvailability();
     }
 
     editInput.addEventListener('keydown', e => {
@@ -321,7 +470,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!removed.length) return;
     tasks = tasks.filter(t => !ids.includes(t.id));
     saveTasks();
-    render();
+    ids.forEach(id => {
+      const r = rowRefs.get(id);
+      if (r) removeRowAnimated(r.li);
+    });
+    updateStats();
     undoData = removed;
     const msg = removed.length === 1
       ? `Задача «${truncate(removed[0].task.text, 28)}» удалена`
@@ -335,7 +488,7 @@ document.addEventListener('DOMContentLoaded', () => {
       .forEach(({ task, index }) => tasks.splice(Math.min(index, tasks.length), 0, task));
     saveTasks();
     hideToast();
-    render();
+    fullRender();
   }
 
   function showToast(msg, withUndo) {
@@ -399,41 +552,47 @@ document.addEventListener('DOMContentLoaded', () => {
     tasks.push(task);
     input.value = '';
     deadlineInput.value = '';
+    updateDeadlineUI();
+    setDeadlinePanel(false);
     saveTasks();
 
-    const q = searchQuery.trim().toLowerCase();
-    const visibleNow = (!q || task.text.toLowerCase().includes(q)) && matchesFilter(task);
-    if (!visibleNow) {
+    if (!isVisible(task)) {
       searchQuery = '';
       searchInput.value = '';
       setFilter('all');
+      fullRender();
+    } else {
+      const vis = getVisible();
+      const idx = vis.findIndex(t => t.id === task.id);
+      const alive = aliveRows();
+      list.insertBefore(buildRow(task), alive[idx] || null);
+      updateStats();
     }
-    render();
     input.focus();
   });
 
   searchInput.addEventListener('input', e => {
     searchQuery = e.target.value;
-    render();
+    fullRender();
   });
 
   searchClear.addEventListener('click', () => {
     searchQuery = '';
     searchInput.value = '';
-    render();
+    fullRender();
     searchInput.focus();
   });
 
   sortSelect.addEventListener('change', () => {
     sort = sortSelect.value;
     savePrefs();
-    render();
+    fullRender();
   });
 
   filterButtons.forEach(btn => {
     btn.addEventListener('click', () => {
       setFilter(btn.dataset.filter);
-      render();
+      fullRender();
     });
   });
 
@@ -454,7 +613,7 @@ document.addEventListener('DOMContentLoaded', () => {
     task.done = drawerDone.checked;
     saveTasks();
     closeDrawer();
-    render();
+    fullRender();
     showToast('Изменения сохранены', false);
   });
 
@@ -490,27 +649,27 @@ document.addEventListener('DOMContentLoaded', () => {
       const visible = getVisible();
       const moved = visible[oldIndex];
       const target = visible[newIndex];
-      if (!moved || !target) { render(); return; }
+      if (!moved || !target) { fullRender(); return; }
       const from = tasks.findIndex(t => t.id === moved.id);
       const to = tasks.findIndex(t => t.id === target.id);
       tasks.splice(from, 1);
       tasks.splice(to, 0, moved);
       saveTasks();
-      render();
     }
   });
 
   // ---------- Живое обновление просрочки ----------
   setInterval(() => {
-    if (!isEditing && !isDragging && drawerTaskId == null) render();
+    if (!isEditing && !isDragging && drawerTaskId == null) syncView();
   }, 30000);
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !isEditing && !isDragging && drawerTaskId == null) render();
+    if (!document.hidden && !isEditing && !isDragging && drawerTaskId == null) syncView();
   });
 
   // ---------- Инициализация ----------
   sortSelect.value = sort;
   filterButtons.forEach(b => b.classList.toggle('active', b.dataset.filter === filter));
-  render();
+  updateDeadlineUI();
+  fullRender();
 });
